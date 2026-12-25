@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Funnel Bench</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141d31;--line:#34435d;--text:#edf4ff;--muted:#b5c6df;--accent:#7ee2ce;--blue:#83aaff}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 90% 0,#213657 0,transparent 35%),var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1120px;margin:auto;padding:48px 24px 72px}header{max-width:800px;margin-bottom:32px}
+.eyebrow{color:var(--accent);font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:.75rem}h1{font-size:clamp(2.5rem,6vw,4.5rem);line-height:1.05;margin:.35em 0}
+h2{margin:0 0 8px;font-size:1.35rem}p{color:var(--muted)}.grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1.2fr);gap:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px;min-width:0}.card p{margin:8px 0 16px}
+label{display:block;font-weight:650;margin:20px 0 8px}textarea{width:100%;min-height:210px;resize:vertical;background:#0b1427;color:var(--text);border:1px solid #61728d;border-radius:10px;padding:12px;font:14px/1.5 ui-monospace,monospace}
+button,.file{border:1px solid #66809c;border-radius:9px;background:#233550;color:var(--text);font:inherit;font-weight:650;padding:10px 14px;cursor:pointer}button:hover,.file:hover{background:#315070}
+button:focus-visible,.file:focus-within,textarea:focus-visible{outline:3px solid var(--accent);outline-offset:2px}.primary{background:var(--accent);color:#092323;border-color:var(--accent)}.primary:hover{background:#a5f3e3}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.file{display:inline-flex;align-items:center;margin:0}.file input{position:absolute;width:1px;height:1px;opacity:0}
+.note{font-size:.88rem;color:var(--muted)}#status{min-height:1.5em}#status.error{color:#ffb6a9}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:20px 0}
+.metric{background:#0d182b;border-radius:10px;padding:12px}.metric strong{display:block;font-size:1.5rem}.metric span{color:var(--muted);font-size:.8rem}
+.step{margin:20px 0}.step-head{display:flex;justify-content:space-between;gap:12px}.step small{display:block;color:var(--muted)}
+.track{height:12px;border-radius:8px;background:#2b3950;overflow:hidden;margin:8px 0}.bar{height:100%;background:linear-gradient(90deg,var(--accent),var(--blue));border-radius:8px}
+.insight{border-left:3px solid var(--accent);padding:8px 12px;background:#0d182b;color:var(--text)}footer{margin-top:24px;color:var(--muted);font-size:.9rem}
+@media(max-width:760px){main{padding:28px 16px}.grid{grid-template-columns:1fr}}
+</style></head>
+<body><main>
+<header><div class="eyebrow">Local-first · no account · no dependencies</div><h1>Funnel Bench</h1>
+<p>See where people leave an onboarding flow. Bring counts for a single cohort and explore the drop between each step—without uploading data.</p></header>
+<div class="grid"><section class="card" aria-labelledby="input-title"><h2 id="input-title">1. Add your funnel</h2>
+<p>Use ordered, cumulative counts of unique people from the same cohort. Each number must be no larger than the previous one.</p>
+<label for="csv">CSV: step,count</label><textarea id="csv" spellcheck="false"></textarea>
+<div class="actions"><button id="analyze" class="primary" type="button">Analyze funnel</button><button id="example" type="button">Load example</button>
+<label class="file">Open CSV<input id="file" type="file" accept=".csv,text/csv"></label></div>
+<p id="status" role="status" aria-live="polite"></p>
+<p class="note">The example is fictional. Do not include names or event-level records; this tool accepts aggregate counts only. Data stays in this page's memory and is lost on refresh.</p></section>
+<section class="card" aria-labelledby="results-title"><h2 id="results-title">2. Explore the flow</h2>
+<p>Retention is relative to the first step. Drop-off is relative to the prior step.</p><div id="results"><p>Analyze a funnel to see results.</p></div></section></div>
+<footer>Counts show where to investigate, not why people leave. Verify instrumentation and talk to users before deciding what to change.</footer></main>
+<script>
+'use strict';
+const input=document.getElementById('csv');
+const results=document.getElementById('results');
+const status=document.getElementById('status');
+const sample=['step,count','Opened game,1000','Started tutorial,725','Hatched first egg,410','Built first vehicle,266'].join('\n');
+function el(tag,cls,text){const node=document.createElement(tag);if(cls)node.className=cls;if(text!==undefined)node.textContent=text;return node;}
+function message(text,isError=false){status.textContent=text;status.className=isError?'error':'';}
+function clearResults(){results.replaceChildren(el('p','','Analyze the current input to see results.'));}
+// Parse two-column CSV, including quoted fields and escaped quotes.
+function parseCSV(source){
+  if(source.length>1000000)throw Error('Input is too large (maximum 1 MB).');
+  const s=source.replace(/^\uFEFF/,''); const rows=[]; let row=[],field='',quoted=false,closed=false;
+  function col(){row.push(field);field='';closed=false;}
+  function line(){col();if(row.some(x=>x.trim()!==''))rows.push(row);row=[];}
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(quoted){if(c==='"'){if(s[i+1]==='"'){field+='"';i++;}else{quoted=false;closed=true;}}else field+=c;}
+    else if(c===',')col();
+    else if(c==='\r'||c==='\n'){line();if(c==='\r'&&s[i+1]==='\n')i++;}
+    else if(c==='"'){if(field!==''||closed)throw Error('Unexpected quote in CSV.');quoted=true;}
+    else if(closed){if(!/\s/.test(c))throw Error('Unexpected character after a quoted field.');}
+    else field+=c;
+  }
+  if(quoted)throw Error('Unclosed quoted field.');
+  if(field!==''||row.length||closed)line();
+  return rows;
+}
+function validate(source){
+  const rows=parseCSV(source);
+  if(!rows.length||rows[0].length!==2||rows[0][0].trim().toLowerCase()!=='step'||rows[0][1].trim().toLowerCase()!=='count')throw Error('Start with the header: step,count');
+  if(rows.length<3)throw Error('Add at least two steps.');
+  if(rows.length>101)throw Error('Use at most 100 steps.');
+  return rows.slice(1).map((r,i,all)=>{
+    if(r.length!==2)throw Error('Row '+(i+2)+' must have exactly two fields.');
+    const name=r[0].trim(), raw=r[1].trim();
+    if(!name||name.length>120)throw Error('Row '+(i+2)+' needs a step name of 1–120 characters.');
+    if(!/^\d+$/.test(raw)||!Number.isSafeInteger(Number(raw)))throw Error('Row '+(i+2)+' needs a non-negative whole number.');
+    const count=Number(raw);
+    if(i>0&&count>Number(all[i-1][1].trim()))throw Error('Row '+(i+2)+' is larger than the previous count. Use the same cumulative cohort.');
+    return {name,count};
+  });
+}
+function percent(n,d){return d===0?'—':(100*n/d).toFixed(1)+'%';}
+function metric(value,label){const m=el('div','metric');m.append(el('strong','',value),el('span','',label));return m;}
+function render(data){
+  const first=data[0].count, last=data[data.length-1].count;
+  const summary=el('div','summary');
+  summary.append(metric(first.toLocaleString(),'Started'),metric(last.toLocaleString(),'Reached last'),metric(percent(last,first),'Overall retention'));
+  results.replaceChildren(summary);
+  let largest=null;
+  data.forEach((step,i)=>{
+    const block=el('div','step'), head=el('div','step-head');
+    head.append(el('strong','',(i+1)+'. '+step.name),el('span','',step.count.toLocaleString()));
+    const track=el('div','track'), bar=el('div','bar');
+    bar.style.width=(first===0?0:100*step.count/first)+'%'; track.append(bar);
+    let detail='Retention from first: '+percent(step.count,first);
+    if(i>0){
+      const prev=data[i-1], lost=prev.count-step.count;
+      detail+=' · Drop from previous: '+percent(lost,prev.count)+' ('+lost.toLocaleString()+' people)';
+      if(!largest||lost>largest.lost)largest={from:prev.name,to:step.name,lost};
+    }else detail+=' · Starting cohort';
+    block.append(head,track,el('small','',detail)); results.append(block);
+  });
+  const insight=largest&&largest.lost>0?'Largest loss by count: '+largest.lost.toLocaleString()+' people between '+largest.from+' and '+largest.to+'.':'No loss measured between steps.';
+  results.append(el('p','insight',insight));
+}
+function analyze(){
+  try{const data=validate(input.value);render(data);message('Analyzed '+data.length+' steps.');}
+  catch(err){clearResults();message(err.message,true);}
+}
+document.getElementById('analyze').addEventListener('click',analyze);
+document.getElementById('example').addEventListener('click',()=>{input.value=sample;analyze();});
+input.addEventListener('input',()=>{clearResults();message('Input changed. Analyze to update.');});
+document.getElementById('file').addEventListener('change',async(event)=>{
+  const file=event.target.files[0]; if(!file)return;
+  try{if(file.size>1000000)throw Error('File is too large (maximum 1 MB).');input.value=await file.text();clearResults();message('CSV loaded. Analyze to see results.');}
+  catch(err){clearResults();message(err.message,true);}
+  finally{event.target.value='';}
+});
+input.value=sample; analyze();
+</script></body></html>
